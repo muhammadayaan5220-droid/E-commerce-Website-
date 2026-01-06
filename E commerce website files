@@ -1,0 +1,603 @@
+================================================================
+PROJECT: LUXVERA MEN (Next.js 14 + Tailwind + Prisma + Zustand)
+
+INSTRUCTIONS:
+
+1. Create project: npx create-next-app@latest luxvera-men
+
+
+2. Install: npm install prisma @prisma/client framer-motion lucide-react zustand clsx tailwind-merge react-hook-form sonner
+
+
+3. Init DB: npx prisma init
+
+
+4. Copy paste the files below into their specific locations.
+
+
+
+
+---
+
+FILE 1: prisma/schema.prisma
+LOCATION: luxvera-men/prisma/schema.prisma
+
+generator client {
+provider = "prisma-client-js"
+}
+
+datasource db {
+provider = "sqlite"
+url      = "file:./dev.db"
+}
+
+model Product {
+id          String   @id @default(uuid())
+name        String
+description String
+price       Float
+category    String
+images      String
+isFeatured  Boolean  @default(false)
+createdAt   DateTime @default(now())
+}
+
+model Order {
+id            String   @id @default(uuid())
+customerName  String
+customerEmail String
+address       String
+city          String
+totalAmount   Float
+paymentMethod String
+status        String   @default("Pending")
+createdAt     DateTime @default(now())
+items         OrderItem[]
+}
+
+model OrderItem {
+id        String  @id @default(uuid())
+orderId   String
+productId String
+quantity  Int
+price     Float
+order     Order   @relation(fields: [orderId], references: [id])
+}
+
+
+---
+
+FILE 2: tailwind.config.ts
+LOCATION: luxvera-men/tailwind.config.ts
+
+import type { Config } from "tailwindcss";
+
+const config: Config = {
+content: [
+"./pages//*.{js,ts,jsx,tsx,mdx}",
+"./components//.{js,ts,jsx,tsx,mdx}",
+"./app/**/.{js,ts,jsx,tsx,mdx}",
+],
+theme: {
+extend: {
+colors: {
+background: "#050505",
+foreground: "#ededed",
+lux: {
+gold: "#D4AF37",
+charcoal: "#121212",
+surface: "#1E1E1E"
+}
+},
+},
+},
+plugins: [],
+};
+export default config;
+
+
+---
+
+FILE 3: app/globals.css
+LOCATION: luxvera-men/app/globals.css
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+--foreground-rgb: 237, 237, 237;
+--background-start-rgb: 5, 5, 5;
+--background-end-rgb: 5, 5, 5;
+}
+
+body {
+color: rgb(var(--foreground-rgb));
+background: rgb(var(--background-start-rgb));
+}
+
+
+---
+
+FILE 4: lib/db.ts
+LOCATION: luxvera-men/lib/db.ts
+(Create 'lib' folder first)
+
+import { PrismaClient } from '@prisma/client';
+
+const globalForPrisma = global as unknown as { prisma: PrismaClient };
+
+export const prisma = globalForPrisma.prisma || new PrismaClient();
+
+if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma;
+
+
+---
+
+FILE 5: lib/store.ts
+LOCATION: luxvera-men/lib/store.ts
+
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
+
+export interface CartItem {
+id: string;
+name: string;
+price: number;
+image: string;
+quantity: number;
+}
+
+interface CartStore {
+items: CartItem[];
+addItem: (item: CartItem) => void;
+removeItem: (id: string) => void;
+clearCart: () => void;
+total: () => number;
+}
+
+export const useCart = create<CartStore>()(
+persist(
+(set, get) => ({
+items: [],
+addItem: (item) => {
+const currentItems = get().items;
+const existing = currentItems.find((i) => i.id === item.id);
+if (existing) {
+set({
+items: currentItems.map((i) =>
+i.id === item.id ? { ...i, quantity: i.quantity + 1 } : i
+),
+});
+} else {
+set({ items: [...currentItems, { ...item, quantity: 1 }] });
+}
+},
+removeItem: (id) =>
+set({ items: get().items.filter((i) => i.id !== id) }),
+clearCart: () => set({ items: [] }),
+total: () => get().items.reduce((acc, item) => acc + item.price * item.quantity, 0),
+}),
+{ name: 'luxvera-cart' }
+)
+);
+
+
+---
+
+FILE 6: app/actions.ts
+LOCATION: luxvera-men/app/actions.ts
+
+'use server'
+
+import { prisma } from "@/lib/db";
+import { revalidatePath } from "next/cache";
+
+// --- Product Actions ---
+export async function getProducts(category?: string) {
+if (category) {
+return await prisma.product.findMany({ where: { category } });
+}
+return await prisma.product.findMany();
+}
+
+export async function getProduct(id: string) {
+return await prisma.product.findUnique({ where: { id } });
+}
+
+// --- Order Actions ---
+export async function createOrder(data: any, cartItems: any[]) {
+try {
+await prisma.order.create({
+data: {
+customerName: data.name,
+customerEmail: data.email,
+address: data.address,
+city: data.city,
+paymentMethod: data.paymentMethod,
+totalAmount: data.total,
+items: {
+create: cartItems.map((item: any) => ({
+productId: item.id,
+quantity: item.quantity,
+price: item.price
+}))
+}
+}
+});
+return { success: true };
+} catch (error) {
+console.error(error);
+return { success: false };
+}
+}
+
+// --- Seed Data ---
+export async function seedProducts() {
+const count = await prisma.product.count();
+if (count > 0) return;
+
+await prisma.product.createMany({
+data: [
+{
+name: "Royal Oak Chronograph",
+description: "A masterclass in dark luxury timekeeping.",
+price: 499.00,
+category: "Watches",
+images: "https://images.unsplash.com/photo-1523170335258-f5ed11844a49?auto=format&fit=crop&q=80&w=800",
+isFeatured: true
+},
+{
+name: "Italian Leather Belt",
+description: "Genuine Italian leather with matte black buckle.",
+price: 120.00,
+category: "Belts",
+images: "https://images.unsplash.com/photo-1624222247344-550fb60583dc?auto=format&fit=crop&q=80&w=800",
+isFeatured: false
+},
+{
+name: "Aviator Shades",
+description: "Polarized lenses with gold accents.",
+price: 180.00,
+category: "Accessories",
+images: "https://images.unsplash.com/photo-1511499767150-a48a237f0083?auto=format&fit=crop&q=80&w=800",
+isFeatured: true
+},
+{
+name: "Onyx Ring",
+description: "Handcrafted silver ring with black onyx stone.",
+price: 85.00,
+category: "Accessories",
+images: "https://images.unsplash.com/photo-1617038224558-2831f1266a06?auto=format&fit=crop&q=80&w=800",
+isFeatured: false
+}
+]
+});
+revalidatePath('/');
+}
+
+
+---
+
+FILE 7: components/Navbar.tsx
+LOCATION: luxvera-men/components/Navbar.tsx
+(Create 'components' folder first)
+
+'use client'
+import Link from 'next/link';
+import { ShoppingBag } from 'lucide-react';
+import { useCart } from '@/lib/store';
+import { useEffect, useState } from 'react';
+
+export default function Navbar() {
+const cartItems = useCart((state) => state.items);
+const [mounted, setMounted] = useState(false);
+
+useEffect(() => setMounted(true), []);
+
+return (
+<nav className="fixed w-full z-50 bg-background/90 backdrop-blur border-b border-white/10">
+<div className="max-w-7xl mx-auto px-4 h-20 flex items-center justify-between">
+<Link href="/" className="text-2xl font-bold text-lux-gold tracking-widest">LUXVERA</Link>
+
+<div className="hidden md:flex gap-8 text-sm uppercase tracking-wider">  
+      {['Watches', 'Belts', 'Accessories'].map((item) => (  
+        <Link key={item} href={`/shop?category=${item}`} className="hover:text-lux-gold transition">  
+          {item}  
+        </Link>  
+      ))}  
+    </div>  
+
+    <Link href="/cart" className="relative text-white hover:text-lux-gold transition">  
+      <ShoppingBag />  
+      {mounted && cartItems.length > 0 && (  
+        <span className="absolute -top-2 -right-2 bg-lux-gold text-black text-xs font-bold w-5 h-5 rounded-full flex items-center justify-center">  
+          {cartItems.length}  
+        </span>  
+      )}  
+    </Link>  
+  </div>  
+</nav>
+
+);
+}
+
+
+---
+
+FILE 8: app/layout.tsx
+LOCATION: luxvera-men/app/layout.tsx
+
+import type { Metadata } from "next";
+import { Inter, Playfair_Display } from "next/font/google";
+import "./globals.css";
+import Navbar from "@/components/Navbar";
+import { Toaster } from "sonner";
+
+const inter = Inter({ subsets: ["latin"] });
+const playfair = Playfair_Display({ subsets: ["latin"], variable: '--font-playfair' });
+
+export const metadata: Metadata = {
+title: "Luxvera Men",
+description: "Premium Men's Fashion",
+};
+
+export default function RootLayout({
+children,
+}: Readonly<{ children: React.ReactNode }>) {
+return (
+<html lang="en">
+<body className={${inter.className} ${playfair.variable} bg-background text-foreground}>
+<Navbar />
+<main className="pt-20 min-h-screen">
+{children}
+</main>
+<Toaster theme="dark" position="bottom-right" />
+</body>
+</html>
+);
+}
+
+
+---
+
+FILE 9: app/page.tsx
+LOCATION: luxvera-men/app/page.tsx
+
+import { seedProducts, getProducts } from "./actions";
+import Link from "next/link";
+import Image from "next/image";
+
+export default async function Home() {
+await seedProducts();
+const featured = await getProducts();
+
+return (
+<div className="flex flex-col">
+<section className="relative h-[80vh] flex items-center justify-center text-center px-4 bg-lux-charcoal">
+<div className="z-10 max-w-3xl">
+<span className="text-lux-gold uppercase tracking-[0.3em] text-sm block mb-4">Est. 2024</span>
+<h1 className="text-5xl md:text-7xl font-serif text-white mb-6">LUXURY REDEFINED</h1>
+<p className="text-gray-400 mb-8 text-lg">Premium timepieces and accessories for the modern gentleman.</p>
+<Link href="/shop" className="bg-lux-gold text-black px-8 py-3 font-bold uppercase hover:bg-white transition">
+Shop Collection
+</Link>
+</div>
+</section>
+
+<section className="py-20 max-w-7xl mx-auto px-4">  
+    <h2 className="text-3xl font-serif mb-12 text-center text-white">Featured Collection</h2>  
+    <div className="grid grid-cols-1 md:grid-cols-3 gap-8">  
+      {featured.slice(0, 3).map((product) => (  
+        <Link href={`/product/${product.id}`} key={product.id} className="group block bg-white/5 p-4 rounded border border-white/5 hover:border-lux-gold/50 transition">  
+          <div className="relative h-64 mb-4 overflow-hidden">  
+            <Image   
+              src={product.images}   
+              alt={product.name}   
+              fill   
+              className="object-cover group-hover:scale-110 transition duration-500"   
+            />  
+          </div>  
+          <h3 className="text-xl font-serif text-white">{product.name}</h3>  
+          <p className="text-lux-gold mt-2 font-bold">${product.price.toFixed(2)}</p>  
+        </Link>  
+      ))}  
+    </div>  
+  </section>  
+</div>
+
+);
+}
+
+
+---
+
+FILE 10: app/shop/page.tsx
+LOCATION: luxvera-men/app/shop/page.tsx
+(Create 'shop' folder in 'app')
+
+import { getProducts } from "../actions";
+import Link from "next/link";
+import Image from "next/image";
+
+export default async function Shop({ searchParams }: { searchParams: { category?: string } }) {
+const products = await getProducts(searchParams.category);
+
+return (
+<div className="max-w-7xl mx-auto px-4 py-12">
+<h1 className="text-4xl font-serif mb-8 capitalize text-lux-gold">
+{searchParams.category || "All Products"}
+</h1>
+<div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+{products.map((p) => (
+<Link href={/product/${p.id}} key={p.id} className="block bg-lux-surface p-4 rounded border border-white/5 hover:border-lux-gold/30 transition">
+<div className="relative h-60 mb-4 bg-black/50">
+<Image src={p.images} alt={p.name} fill className="object-cover" />
+</div>
+<h3 className="text-lg font-medium text-white">{p.name}</h3>
+<p className="text-lux-gold font-bold">${p.price}</p>
+</Link>
+))}
+</div>
+</div>
+);
+}
+
+
+---
+
+FILE 11: app/product/[id]/page.tsx
+LOCATION: luxvera-men/app/product/[id]/page.tsx
+(Create 'product' folder, then '[id]' folder inside it)
+
+'use client'
+import { getProduct } from "@/app/actions";
+import { useCart } from "@/lib/store";
+import Image from "next/image";
+import { toast } from "sonner";
+import { useEffect, useState } from "react";
+
+export default function ProductPage({ params }: { params: { id: string } }) {
+const [product, setProduct] = useState<any>(null);
+const addItem = useCart((state) => state.addItem);
+
+useEffect(() => {
+getProduct(params.id).then(setProduct);
+}, [params.id]);
+
+if (!product) return <div className="p-20 text-center">Loading...</div>;
+
+return (
+<div className="max-w-6xl mx-auto px-4 py-12 grid grid-cols-1 md:grid-cols-2 gap-12">
+<div className="relative h-[500px] bg-white/5 rounded border border-white/10">
+<Image src={product.images} alt={product.name} fill className="object-cover rounded" />
+</div>
+<div className="flex flex-col justify-center">
+<span className="text-lux-gold uppercase text-sm mb-2">{product.category}</span>
+<h1 className="text-4xl font-serif mb-2 text-white">{product.name}</h1>
+<p className="text-lux-gold text-2xl font-bold mb-6">${product.price}</p>
+<p className="text-gray-400 mb-8 leading-relaxed">{product.description}</p>
+
+<button   
+      onClick={() => {  
+        addItem({ id: product.id, name: product.name, price: product.price, image: product.images, quantity: 1 });  
+        toast.success("Added to Cart");  
+      }}  
+      className="bg-white text-black py-4 font-bold uppercase hover:bg-lux-gold transition w-full md:w-auto px-12"  
+    >  
+      Add to Cart  
+    </button>  
+  </div>  
+</div>
+
+);
+}
+
+
+---
+
+FILE 12: app/cart/page.tsx
+LOCATION: luxvera-men/app/cart/page.tsx
+(Create 'cart' folder in 'app')
+
+'use client'
+import { useCart } from "@/lib/store";
+import Link from "next/link";
+import Image from "next/image";
+import { useEffect, useState } from "react";
+
+export default function Cart() {
+const { items, removeItem, total } = useCart();
+const [mounted, setMounted] = useState(false);
+useEffect(() => setMounted(true), []);
+
+if (!mounted) return null;
+
+return (
+<div className="max-w-4xl mx-auto px-4 py-12">
+<h1 className="text-3xl font-serif mb-8">Shopping Cart</h1>
+{items.length === 0 ? <p>Cart is empty. <Link href="/shop" className="text-lux-gold">Go Shop</Link></p> : (
+<div className="space-y-6">
+{items.map((item) => (
+<div key={item.id} className="flex gap-4 p-4 bg-lux-surface border border-white/10 rounded">
+<div className="relative w-20 h-20 bg-white/5">
+<Image src={item.image} alt={item.name} fill className="object-cover" />
+</div>
+<div className="flex-1">
+<h3 className="font-bold">{item.name}</h3>
+<p className="text-lux-gold">${item.price}</p>
+<p className="text-gray-500 text-sm">Qty: {item.quantity}</p>
+</div>
+<button onClick={() => removeItem(item.id)} className="text-red-500 text-sm">Remove</button>
+</div>
+))}
+<div className="border-t border-white/10 pt-6">
+<div className="flex justify-between text-xl font-bold mb-6">
+<span>Total</span>
+<span>${total().toFixed(2)}</span>
+</div>
+<Link href="/checkout" className="block w-full text-center bg-lux-gold text-black py-3 font-bold rounded hover:bg-white transition">
+Proceed to Checkout
+</Link>
+</div>
+</div>
+)}
+</div>
+);
+}
+
+
+---
+
+FILE 13: app/checkout/page.tsx
+LOCATION: luxvera-men/app/checkout/page.tsx
+(Create 'checkout' folder in 'app')
+
+'use client'
+import { useForm } from "react-hook-form";
+import { useCart } from "@/lib/store";
+import { createOrder } from "../actions";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { useState } from "react";
+
+export default function Checkout() {
+const { register, handleSubmit } = useForm();
+const { items, total, clearCart } = useCart();
+const router = useRouter();
+const [loading, setLoading] = useState(false);
+
+const onSubmit = async (data: any) => {
+setLoading(true);
+const res = await createOrder({ ...data, total: total() }, items);
+if (res.success) {
+toast.success("Order Placed Successfully!");
+clearCart();
+router.push("/");
+} else {
+toast.error("Failed to place order");
+}
+setLoading(false);
+};
+
+if (items.length === 0) return <div className="p-12 text-center">Cart is empty</div>;
+
+return (
+<div className="max-w-2xl mx-auto px-4 py-12">
+<h1 className="text-3xl font-serif mb-8 text-center">Checkout</h1>
+<form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+<h2 className="text-xl mb-4 text-lux-gold">Shipping Info</h2>
+<input {...register("name", {required: true})} placeholder="Full Name" className="w-full p-3 bg-transparent border border-white/20 rounded focus:border-lux-gold outline-none" />
+<input {...register("email", {required: true})} placeholder="Email" className="w-full p-3 bg-transparent border border-white/20 rounded focus:border-lux-gold outline-none" />
+<input {...register("address", {required: true})} placeholder="Address" className="w-full p-3 bg-transparent border border-white/20 rounded focus:border-lux-gold outline-none" />
+
+<div className="grid grid-cols-2 gap-4">  
+      <input {...register("city", {required: true})} placeholder="City" className="w-full p-3 bg-transparent border border-white/20 rounded focus:border-lux-gold outline-none" />  
+      <select {...register("paymentMethod")} className="w-full p-3 bg-black border border-white/20 rounded text-white">  
+        <option value="COD">Cash on Delivery</option>  
+        <option value="Crypto">Crypto Transfer</option>  
+        <option value="Bank">Bank Transfer</option>  
+      </select>  
+    </div>  
+      
+    <div className="pt-6 border-t border-wh
